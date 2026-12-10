@@ -123,41 +123,7 @@ services:
       kafka-init: {condition: service_completed_successfully}
     logging: *local-logs
 
-  netdata:
-    image: netdata/netdata:stable@sha256:c7eab00e20901eb60595ebae0fbfe88e59464e663924461874719d40de0735d2
-    profiles: [monitoring]
-    restart: unless-stopped
-    # Host network/PID giúp đọc đúng máy Linux, không nhầm số liệu của riêng container.
-    network_mode: host
-    pid: host
-    mem_limit: 512m
-    cpus: 0.5
-    environment: {DO_NOT_TRACK: "1"}
-    volumes:
-      - ./deploy/observability/netdata.conf:/etc/netdata/netdata.conf:ro
-      - ./deploy/observability/cloud.conf:/var/lib/netdata/cloud.d/cloud.conf:ro
-      - netdata-lib:/var/lib/netdata
-      - netdata-cache:/var/cache/netdata
-      - /:/host/root:ro,rslave
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /etc/os-release:/host/etc/os-release:ro
-      - /etc/passwd:/host/etc/passwd:ro
-      - /etc/group:/host/etc/group:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    # Không dùng privileged/SYS_ADMIN hoặc tắt AppArmor cho bộ thu thập cơ bản này.
-    # Socket Docker chỉ dành cho agent local; :ro không biến Docker API thành read-only.
-    healthcheck:
-      test: [CMD, netdatacli, ping]
-      interval: 30s
-      timeout: 5s
-      start_period: 30s
-      retries: 4
-    logging: *local-logs
-
 volumes:
   kafka-data:
   producer-state:
   consumer-state:
-  netdata-lib:
-  netdata-cache:
