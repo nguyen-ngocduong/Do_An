@@ -1,8 +1,10 @@
 import type { NextConfig } from "next";
 
-const target = process.env.API_PROXY_TARGET || "http://127.0.0.1:8000";
+const target = (
+    process.env.API_PROXY_TARGET || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
 const config: NextConfig = {
-    output: "standalone",
+    output: process.env.VERCEL ? undefined : "standalone",
     reactStrictMode: true,
     devIndicators: false,
     // Giữ bundle và số worker build phù hợp máy local một node.

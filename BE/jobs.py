@@ -39,6 +39,7 @@ class JobManager:
         self.telemetry = Telemetry(settings)
         self.gemini.telemetry = self.telemetry
         self.store = Store(settings.runtime_dir / "app.sqlite3")
+        self.store.sync_bootstrap_users(settings)
         self.runs_dir = settings.runtime_dir / "runs"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.control_lock = threading.Lock()

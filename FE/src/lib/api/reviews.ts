@@ -1,4 +1,5 @@
 import { get, send } from "./client";
+import type { UserRole } from "./auth";
 import type { ClassName } from "@/types/model";
 
 export interface ReviewDraft {
@@ -24,6 +25,7 @@ export interface ReviewEnvelope {
     review:
         | (ReviewDraft & {
               reviewer_username: string;
+              reviewer_role?: UserRole;
               updated_at: string;
               evidence_signature: string;
           })

@@ -37,7 +37,7 @@ def read_review(manager, run_id, row_index, audience_level):
     }
 
 
-def save_review(manager, run_id, row_index, audience_level, body, username):
+def save_review(manager, run_id, row_index, audience_level, body, username, role="reviewer"):
     context = review_context(manager, run_id, row_index, audience_level)
     if body.evidence_signature != context["evidence_signature"]:
         raise HTTPException(409, "Bằng chứng đã thay đổi. Tải lại bản đánh giá trước khi lưu.")
@@ -47,7 +47,7 @@ def save_review(manager, run_id, row_index, audience_level, body, username):
         raise HTTPException(422, "Nhãn đề xuất cần khác nhãn dự đoán khi không đồng ý.")
     review = {
         **body.model_dump(), "context": context,
-        "reviewer_username": username, "updated_at": utc_now(),
+        "reviewer_username": username, "reviewer_role": role, "updated_at": utc_now(),
         "scope_note": "Đánh giá do người dùng nhập; tư cách chuyên gia chưa được xác minh. Không thay thế nhãn model hoặc chứng minh sự kiện tấn công thực tế.",
     }
     manager.store.save_human_review(run_id, row_index, audience_level, review)

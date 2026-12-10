@@ -10,6 +10,7 @@ import {
     TriangleAlert,
 } from "lucide-react";
 import { controlRun, getRun, getSummary } from "@/lib/api/runs";
+import { useSession } from "@/components/auth/session-gate";
 import { getPredictions } from "@/lib/api/predictions";
 import { usePolling } from "@/lib/use-polling";
 import { useAction } from "@/lib/use-action";
@@ -41,6 +42,9 @@ export function RunMonitor({ id }: { id: string }) {
         [id],
     );
     const poll = usePolling(`monitor:${id}`, load);
+    const session = useSession();
+    const canControl =
+        session.role === "admin" || session.role === "analyst";
     const action = useAction();
     const [confirm, setConfirm] = useState(false);
     const control = (command: "pause" | "resume" | "stop") =>
@@ -129,7 +133,8 @@ export function RunMonitor({ id }: { id: string }) {
                                         ? `Replay · ${number(value.run.interval_seconds, 2)} s / nhịp`
                                         : "Batch · Theo lô"}
                                 </span>
-                                {value.run.mode === "replay" &&
+                                {canControl &&
+                                    value.run.mode === "replay" &&
                                     ["queued", "running"].includes(
                                         value.run.status,
                                     ) && (
@@ -141,21 +146,23 @@ export function RunMonitor({ id }: { id: string }) {
                                             Tạm dừng
                                         </button>
                                     )}
-                                {[
-                                    "paused",
-                                    "stopped",
-                                    "interrupted",
-                                    "failed",
-                                ].includes(value.run.status) && (
-                                    <button
-                                        data-control="resume"
-                                        disabled={action.pending}
-                                        onClick={() => control("resume")}
-                                    >
-                                        Tiếp tục
-                                    </button>
-                                )}
-                                {value.run.mode === "replay" &&
+                                {canControl &&
+                                    [
+                                        "paused",
+                                        "stopped",
+                                        "interrupted",
+                                        "failed",
+                                    ].includes(value.run.status) && (
+                                        <button
+                                            data-control="resume"
+                                            disabled={action.pending}
+                                            onClick={() => control("resume")}
+                                        >
+                                            Tiếp tục
+                                        </button>
+                                    )}
+                                {canControl &&
+                                    value.run.mode === "replay" &&
                                     ["queued", "running", "paused"].includes(
                                         value.run.status,
                                     ) && (

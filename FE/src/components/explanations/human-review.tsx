@@ -10,6 +10,8 @@ import {
     type ReviewEnvelope,
 } from "@/lib/api/reviews";
 import { useAction } from "@/lib/use-action";
+import { useSession } from "@/components/auth/session-gate";
+import { roleLabel } from "@/lib/api/auth";
 import { time } from "@/lib/format";
 import {
     ConfirmDialog,
@@ -51,6 +53,9 @@ export function HumanReview({
     const [reload, setReload] = useState(0);
     const [confirmReload, setConfirmReload] = useState(false);
     const action = useAction();
+    const session = useSession();
+    const canReview =
+        session.role === "admin" || session.role === "reviewer";
     useEffect(() => {
         if (dirty) return;
         const controller = new AbortController();
@@ -137,10 +142,16 @@ export function HumanReview({
                 <>
                     <div className="review-status" role="status">
                         {envelope.review
-                            ? `Đã lưu bởi ${envelope.review.reviewer_username} · ${time(envelope.review.updated_at)}`
+                            ? `Đã lưu bởi ${envelope.review.reviewer_username}${envelope.review.reviewer_role ? ` (${roleLabel(envelope.review.reviewer_role)})` : ""} · ${time(envelope.review.updated_at)}`
                             : "Chưa có bản đánh giá đã lưu."}
                         {dirty && " Có thay đổi chưa lưu."}
                     </div>
+                    {!canReview && (
+                        <p className="notice" role="note">
+                            Chỉ Người đánh giá hoặc Quản trị viên mới chấm phiếu
+                            này.
+                        </p>
+                    )}
                     {envelope.stale && (
                         <p className="notice warning">
                             Bản đã lưu dựa trên bằng chứng cũ. Cần đối chiếu lại
@@ -170,7 +181,10 @@ export function HumanReview({
                     >
                         <fieldset
                             disabled={
-                                action.pending || loading || Boolean(loadError)
+                                !canReview ||
+                                action.pending ||
+                                loading ||
+                                Boolean(loadError)
                             }
                         >
                             <div className="review-fields">
@@ -300,26 +314,34 @@ export function HumanReview({
                                     placeholder="Nêu đặc trưng, nội dung diễn giải hoặc nhật ký bạn đã đối chiếu…"
                                 />
                             </label>
-                            <label className="review-confirm">
-                                <input
-                                    id="review-confirm"
-                                    type="checkbox"
-                                    checked={confirmed}
-                                    onChange={(event) =>
-                                        setConfirmed(event.target.checked)
-                                    }
-                                />
-                                Tôi đã đối chiếu các nội dung được chấm với bằng
-                                chứng hiện tại.
-                            </label>
-                            <button
-                                id="save-human-review"
-                                className="primary"
-                                type="submit"
-                                disabled={!confirmed || action.pending}
-                            >
-                                {action.pending ? "Đang lưu…" : "Lưu đánh giá"}
-                            </button>
+                            {canReview && (
+                                <>
+                                    <label className="review-confirm">
+                                        <input
+                                            id="review-confirm"
+                                            type="checkbox"
+                                            checked={confirmed}
+                                            onChange={(event) =>
+                                                setConfirmed(
+                                                    event.target.checked,
+                                                )
+                                            }
+                                        />
+                                        Tôi đã đối chiếu các nội dung được chấm
+                                        với bằng chứng hiện tại.
+                                    </label>
+                                    <button
+                                        id="save-human-review"
+                                        className="primary"
+                                        type="submit"
+                                        disabled={!confirmed || action.pending}
+                                    >
+                                        {action.pending
+                                            ? "Đang lưu…"
+                                            : "Lưu đánh giá"}
+                                    </button>
+                                </>
+                            )}
                         </fieldset>
                     </form>
                     {envelope.review && (

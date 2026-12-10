@@ -10,6 +10,7 @@ it("chỉ quay về route trong ứng dụng sau đăng nhập", () => {
     expect(safeReturnTo("/runs/abc/rows/14?audience_level=basic")).toBe("/runs/abc/rows/14?audience_level=basic");
     expect(safeReturnTo("/dashboard?period=30d")).toBe("/dashboard?period=30d");
     expect(safeReturnTo("/alerts?alert=20")).toBe("/alerts?alert=20");
+    expect(safeReturnTo("/users")).toBe("/users");
 });
 
 it("redirect mã hóa toàn bộ đường dẫn đích, giữ query và ký tự đã escape", () => {

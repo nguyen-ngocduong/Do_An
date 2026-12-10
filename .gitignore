@@ -104,3 +104,6 @@ scripts
 docs-md
 !/.env.observability.example
 !/streaming/requirements.txt
+deploy
+bao_cao
+

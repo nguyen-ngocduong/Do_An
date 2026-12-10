@@ -28,6 +28,7 @@ import { useAction } from "@/lib/use-action";
 import { audienceValue, pageOffset } from "@/lib/navigation";
 import { number, percent, rowName, time } from "@/lib/format";
 import { useUi } from "@/store/ui-store";
+import { useSession } from "@/components/auth/session-gate";
 import type { Audience } from "@/types/model";
 import type { AlertDetail, AlertStatus } from "@/types/alert";
 import {
@@ -374,6 +375,9 @@ function AlertEditor({
     const [closing, setClosing] = useState(false);
     const action = useAction();
     const ui = useUi();
+    const session = useSession();
+    const canUpdateAlert =
+        session.role === "admin" || session.role === "analyst";
     function save(status: AlertStatus) {
         if (status === "closed" && !note.trim()) {
             ui.notify(
@@ -469,72 +473,83 @@ function AlertEditor({
                     <span>Xem dự đoán, SHAP và Gemini</span>
                     <ArrowUpRight className="icon" aria-hidden="true" />
                 </Link>
-                <label className="field">
-                    <span className="alert-note-heading">
-                        <span>
-                            <ClipboardPenLine
-                                className="icon"
-                                aria-hidden="true"
+                {canUpdateAlert ? (
+                    <>
+                        <label className="field">
+                            <span className="alert-note-heading">
+                                <span>
+                                    <ClipboardPenLine
+                                        className="icon"
+                                        aria-hidden="true"
+                                    />
+                                    Ghi chú người vận hành
+                                </span>
+                                <small>{number(note.length)} / 2.000</small>
+                            </span>
+                            <textarea
+                                id="alert-note"
+                                maxLength={2000}
+                                placeholder="Kết quả kiểm tra hoặc lý do đóng cảnh báo…"
+                                value={note}
+                                onChange={(event) => {
+                                    setNote(event.target.value);
+                                    onDirty(true);
+                                }}
                             />
-                            Ghi chú người vận hành
-                        </span>
-                        <small>{number(note.length)} / 2.000</small>
-                    </span>
-                    <textarea
-                        id="alert-note"
-                        maxLength={2000}
-                        placeholder="Kết quả kiểm tra hoặc lý do đóng cảnh báo…"
-                        value={note}
-                        onChange={(event) => {
-                            setNote(event.target.value);
-                            onDirty(true);
-                        }}
-                    />
-                    <small>
-                        Tối đa 2.000 ký tự. Đóng cảnh báo cần có lý do; vẫn có
-                        thể mở lại.
-                    </small>
-                </label>
-                <ErrorNotice error={action.error} />
-                <div className="actions alert-editor-actions">
-                    <button
-                        data-alert-status={detail.status}
-                        disabled={action.pending}
-                        onClick={() => save(detail.status)}
-                    >
-                        <Save className="icon" aria-hidden="true" />
-                        Lưu ghi chú
-                    </button>
-                    {detail.status !== "acknowledged" ? (
-                        <button
-                            className="primary"
-                            data-alert-status="acknowledged"
-                            disabled={action.pending}
-                            onClick={() => save("acknowledged")}
-                        >
-                            <CheckCircle2 className="icon" aria-hidden="true" />
-                            {detail.status === "closed"
-                                ? "Mở lại cảnh báo"
-                                : "Tiếp nhận"}
-                        </button>
-                    ) : (
-                        <button
-                            className="primary"
-                            data-alert-status="closed"
-                            disabled={action.pending}
-                            onClick={() => {
-                                if (!note.trim()) save("closed");
-                                else setClosing(true);
-                            }}
-                        >
-                            Đóng cảnh báo
-                        </button>
-                    )}
-                    <InfoPopover
-                        title="Xử lý cảnh báo"
-                        description="Tiếp nhận/đóng là trạng thái xử lý vận hành, chưa xác nhận dự đoán đúng."
-                    />
-                </div>
+                            <small>
+                                Tối đa 2.000 ký tự. Đóng cảnh báo cần có lý do;
+                                vẫn có thể mở lại.
+                            </small>
+                        </label>
+                        <ErrorNotice error={action.error} />
+                        <div className="actions alert-editor-actions">
+                            <button
+                                data-alert-status={detail.status}
+                                disabled={action.pending}
+                                onClick={() => save(detail.status)}
+                            >
+                                <Save className="icon" aria-hidden="true" />
+                                Lưu ghi chú
+                            </button>
+                            {detail.status !== "acknowledged" ? (
+                                <button
+                                    className="primary"
+                                    data-alert-status="acknowledged"
+                                    disabled={action.pending}
+                                    onClick={() => save("acknowledged")}
+                                >
+                                    <CheckCircle2
+                                        className="icon"
+                                        aria-hidden="true"
+                                    />
+                                    {detail.status === "closed"
+                                        ? "Mở lại cảnh báo"
+                                        : "Tiếp nhận"}
+                                </button>
+                            ) : (
+                                <button
+                                    className="primary"
+                                    data-alert-status="closed"
+                                    disabled={action.pending}
+                                    onClick={() => {
+                                        if (!note.trim()) save("closed");
+                                        else setClosing(true);
+                                    }}
+                                >
+                                    Đóng cảnh báo
+                                </button>
+                            )}
+                            <InfoPopover
+                                title="Xử lý cảnh báo"
+                                description="Tiếp nhận/đóng là trạng thái xử lý vận hành, chưa xác nhận dự đoán đúng."
+                            />
+                        </div>
+                    </>
+                ) : (
+                    <p className="notice" role="note">
+                        Tài khoản Người đánh giá chỉ xem cảnh báo.
+                    </p>
+                )}
                 <details className="alert-disclosure">
                     <summary>Hướng dẫn kiểm tra theo lớp</summary>
                     <PlaybookView value={detail.playbook} />

@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from BE.artifacts import ModelRuntime
-from BE.auth import SESSION_COOKIE, SESSION_SECONDS, SessionStore, secure_cookie, valid_credentials, verify_browser_origin
+from BE.auth import SESSION_COOKIE, SESSION_SECONDS, SessionStore, secure_cookie, verify_browser_origin
 from BE.config import MODEL_ID, Settings, load_settings
 from BE.dashboard import dashboard_summary
 from BE.exports import CASE_FILES, case_file, prediction_csv, report_zip
@@ -29,13 +29,15 @@ from BE.schemas import (
     ControlRequest, DashboardPeriod, DashboardSummary, ErrorResponse, ExplanationDetail, ExplanationList, ExplanationRequest,
     ExplanationFilter, ExplanationPage, ExplanationStatus, Playbook,
     HumanReviewRequest, InputRow, LoginRequest, PredictionList, RunDeleted, RunInfo, RunList, RunSummary, SessionInfo,
+    UserCreateRequest, UserDeleted, UserInfo, UserList, UserRole, UserUpdateRequest,
 )
-from BE.storage import AlertConflict
+from BE.storage import AlertConflict, UserConflict
 from BE.utils import read_json
 
 
 RunId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$", description="ID lần chạy do POST /api/runs trả về.")]
 RowIndex = Annotated[int, Path(ge=0, description="Chỉ số dòng CSV bắt đầu từ 0.")]
+UsernameParam = Annotated[str, Path(pattern=r"^[A-Za-z0-9._-]{3,64}$", description="Tên tài khoản.")]
 
 
 class UploadLimitMiddleware:
@@ -102,67 +104,89 @@ def create_app(settings=None, runtime=None, gemini_client=None):
     application = FastAPI(
         title="CICIoT2023 — Predict, SHAP và Gemini",
         description=(
-            "REST API trên một server. Upload CSV đặc trưng gốc, dự đoán theo lô hoặc phát lại, "
+            "REST API trên một server, hỗ trợ phân quyền ba vai trò (admin, analyst, reviewer). "
+            "Upload CSV đặc trưng gốc, dự đoán theo lô hoặc phát lại, "
             "rồi chọn dòng cần giải thích. Model được nạp một lần; không huấn luyện lại. "
             "Các yêu cầu xử lý dài trả ID/trạng thái để theo dõi."
         ),
-        version="1.8.0", lifespan=lifespan,
+        version="1.9.0", lifespan=lifespan,
         docs_url=None, redoc_url=None, openapi_url=None,
     )
     upload_limit = (settings or Settings()).max_upload_bytes + 64 * 1024
     application.add_middleware(UploadLimitMiddleware, max_bytes=upload_limit)
     security = HTTPBasic(auto_error=False)
 
+    def manager_from(request: Request):
+        return request.app.state.manager
+
+    def check_origin(request: Request):
+        verify_browser_origin(request, request.app.state.settings.trusted_frontend_origins)
+
     def authenticate(request: Request, credentials: HTTPBasicCredentials | None = Depends(security)):
-        configured = request.app.state.settings
+        store = manager_from(request).store
         if credentials is not None:
-            if not valid_credentials(credentials.username, credentials.password, configured):
+            user = store.authenticate_user(credentials.username, credentials.password)
+            if user is None:
                 raise HTTPException(401, "Tài khoản hoặc mật khẩu không đúng.", headers={"WWW-Authenticate": "Basic"})
             if request.method not in ["GET", "HEAD", "OPTIONS"]:
-                verify_browser_origin(request)
-            return credentials.username
-        session = request.app.state.sessions.read(request.cookies.get(SESSION_COOKIE))
-        if session is None:
+                check_origin(request)
+            return {"username": user["username"], "role": user["role"]}
+        token = request.cookies.get(SESSION_COOKIE)
+        session = request.app.state.sessions.read(token)
+        user = store.get_user(session["username"]) if session else None
+        if session is None or user is None or user["disabled"]:
+            if session is not None:
+                request.app.state.sessions.revoke(token)
             # Không yêu cầu popup Basic khi trình duyệt dùng trang đăng nhập riêng.
             headers = {"WWW-Authenticate": "Basic"} if request.url.path in ["/", "/docs", "/openapi.json"] else {}
             raise HTTPException(401, "Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại.", headers=headers)
         if request.method not in ["GET", "HEAD", "OPTIONS"]:
-            verify_browser_origin(request)
-        return session["username"]
+            check_origin(request)
+        return {"username": user["username"], "role": user["role"]}
+
+    def require_roles(*roles: UserRole):
+        def checker(principal: dict = Depends(authenticate)):
+            if principal["role"] not in roles:
+                raise HTTPException(403, "Tài khoản hiện tại không có quyền thực hiện thao tác này.")
+            return principal
+        return checker
 
     @application.post("/api/auth/login", response_model=SessionInfo, tags=["Đăng nhập"])
     def login(body: LoginRequest, request: Request, response: Response):
-        verify_browser_origin(request)
+        check_origin(request)
         sessions = request.app.state.sessions
         client_ip = request.client.host if request.client else "local"
-        passed = sessions.login_attempt(client_ip, body.username, body.password, request.app.state.settings)
-        if not passed:
+        user = sessions.authenticate_attempt(
+            client_ip, body.username, body.password, manager_from(request).store.authenticate_user,
+        )
+        if user is None:
             raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng.")
         sessions.revoke(request.cookies.get(SESSION_COOKIE))
-        token, expires_at = sessions.create(body.username)
+        token, expires_at = sessions.create(user["username"], user["role"])
         response.set_cookie(
             SESSION_COOKIE, token, max_age=SESSION_SECONDS if body.remember else None, path="/",
             httponly=True, secure=secure_cookie(request), samesite="strict",
         )
         response.headers["Cache-Control"] = "no-store"
-        return {"username": body.username, "expires_at": expires_at}
+        return {"username": user["username"], "role": user["role"], "expires_at": expires_at}
 
     @application.get("/api/auth/session", response_model=SessionInfo, tags=["Đăng nhập"])
-    def session_info(request: Request, response: Response, username: str = Depends(authenticate)):
+    def session_info(request: Request, response: Response, principal: dict = Depends(authenticate)):
         response.headers["Cache-Control"] = "no-store"
         session = request.app.state.sessions.read(request.cookies.get(SESSION_COOKIE))
-        return {"username": username, "expires_at": session["expires_at"] if session else None}
+        return {
+            "username": principal["username"],
+            "role": principal["role"],
+            "expires_at": session["expires_at"] if session else None,
+        }
 
     @application.post("/api/auth/logout", tags=["Đăng nhập"])
     def logout(request: Request, response: Response):
-        verify_browser_origin(request)
+        check_origin(request)
         request.app.state.sessions.revoke(request.cookies.get(SESSION_COOKIE))
         response.delete_cookie(SESSION_COOKIE, path="/", secure=secure_cookie(request), httponly=True, samesite="strict")
         response.headers["Cache-Control"] = "no-store"
         return {"message": "Đã đăng xuất."}
-
-    def manager_from(request: Request):
-        return request.app.state.manager
 
     def require_run(manager, run_id):
         result = manager.store.get_run(run_id)
@@ -172,6 +196,7 @@ def create_app(settings=None, runtime=None, gemini_client=None):
 
     @application.exception_handler(RequestConflict)
     @application.exception_handler(AlertConflict)
+    @application.exception_handler(UserConflict)
     async def conflict_handler(request, error):
         return JSONResponse(status_code=409, content={"detail": str(error)})
 
@@ -206,15 +231,15 @@ def create_app(settings=None, runtime=None, gemini_client=None):
             issues.append({"field": ".".join(str(part) for part in item["loc"]), "message": message})
         return JSONResponse(status_code=422, content={"detail": "Dữ liệu yêu cầu không hợp lệ.", "errors": issues})
 
-    @application.get("/", include_in_schema=False, dependencies=[Depends(authenticate)])
+    @application.get("/", include_in_schema=False, dependencies=[Depends(require_roles("admin"))])
     def home():
         return RedirectResponse("/docs", status_code=307)
 
-    @application.get("/docs", include_in_schema=False, dependencies=[Depends(authenticate)])
+    @application.get("/docs", include_in_schema=False, dependencies=[Depends(require_roles("admin"))])
     def swagger():
         return get_swagger_ui_html(openapi_url="/openapi.json", title="CICIoT2023 — Swagger API")
 
-    @application.get("/openapi.json", include_in_schema=False, dependencies=[Depends(authenticate)])
+    @application.get("/openapi.json", include_in_schema=False, dependencies=[Depends(require_roles("admin"))])
     def openapi():
         return JSONResponse(application.openapi())
 
@@ -225,9 +250,48 @@ def create_app(settings=None, runtime=None, gemini_client=None):
 
     router = APIRouter(
         prefix="/api", dependencies=[Depends(authenticate)],
-        responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
+        responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
                    409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
     )
+
+    @router.get("/users", response_model=UserList, tags=["Tài khoản và phân quyền"],
+                dependencies=[Depends(require_roles("admin"))],
+                summary="Danh sách tài khoản và vai trò")
+    def list_users(request: Request):
+        return manager_from(request).store.list_users()
+
+    @router.post("/users", response_model=UserInfo, status_code=201, tags=["Tài khoản và phân quyền"],
+                 dependencies=[Depends(require_roles("admin"))],
+                 summary="Tạo tài khoản mới với vai trò được gán")
+    def create_user(request: Request, body: UserCreateRequest):
+        return manager_from(request).store.create_user(body.username, body.password, body.role)
+
+    @router.patch("/users/{username}", response_model=UserInfo, tags=["Tài khoản và phân quyền"],
+                  summary="Cập nhật vai trò, mật khẩu hoặc trạng thái khóa của tài khoản")
+    def update_user(
+        request: Request, username: UsernameParam, body: UserUpdateRequest,
+        principal: dict = Depends(require_roles("admin")),
+    ):
+        updated, should_revoke = manager_from(request).store.update_user(
+            username, principal["username"], role=body.role, password=body.password, disabled=body.disabled,
+        )
+        if updated is None:
+            raise HTTPException(404, "Không tìm thấy tài khoản.")
+        if should_revoke:
+            request.app.state.sessions.revoke_user(updated["username"])
+        return updated
+
+    @router.delete("/users/{username}", response_model=UserDeleted, tags=["Tài khoản và phân quyền"],
+                   summary="Xóa tài khoản không còn sử dụng")
+    def delete_user(
+        request: Request, username: UsernameParam,
+        principal: dict = Depends(require_roles("admin")),
+    ):
+        deleted = manager_from(request).store.delete_user(username, principal["username"])
+        if deleted is None:
+            raise HTTPException(404, "Không tìm thấy tài khoản.")
+        request.app.state.sessions.revoke_user(deleted)
+        return {"username": deleted, "message": f"Đã xóa tài khoản {deleted}."}
 
     @router.get("/schema", tags=["Model và đầu vào"], summary="Schema CSV và thứ tự tám lớp")
     def input_schema(request: Request):
@@ -262,6 +326,7 @@ def create_app(settings=None, runtime=None, gemini_client=None):
         }
 
     @router.post("/runs", response_model=RunInfo, status_code=202, tags=["Lần chạy"],
+                 dependencies=[Depends(require_roles("admin", "analyst"))],
                  summary="Upload CSV và bắt đầu dự đoán", responses={413: {"model": ErrorResponse}})
     async def create_run(
         request: Request,
@@ -301,8 +366,9 @@ def create_app(settings=None, runtime=None, gemini_client=None):
         return require_run(manager_from(request), run_id)
 
     @router.delete("/runs/{run_id}", response_model=RunDeleted, tags=["Lần chạy"],
+                   dependencies=[Depends(require_roles("admin"))],
                    summary="Xóa lịch sử, CSV đã tải lên và toàn bộ kết quả của một lần chạy",
-                   description="Chỉ xóa khi dự đoán và SHAP/Gemini đã dừng. Xóa cả cảnh báo, nhật ký xử lý và đánh giá thủ công; không thể hoàn tác.")
+                   description="Chỉ quản trị viên được xóa khi dự đoán và SHAP/Gemini đã dừng. Xóa cả cảnh báo, nhật ký xử lý và đánh giá thủ công; không thể hoàn tác.")
     def delete_run(request: Request, run_id: RunId):
         try:
             return manager_from(request).delete_run(run_id)
@@ -339,13 +405,16 @@ def create_app(settings=None, runtime=None, gemini_client=None):
         require_run(manager, run_id)
         return manager.store.summary(run_id, audience_level)
 
-    @router.post("/runs/{run_id}/control", response_model=RunInfo, tags=["Dự đoán"], summary="Điều khiển replay")
+    @router.post("/runs/{run_id}/control", response_model=RunInfo, tags=["Dự đoán"],
+                 dependencies=[Depends(require_roles("admin", "analyst"))],
+                 summary="Điều khiển replay")
     def control_run(request: Request, run_id: RunId, body: ControlRequest):
         manager = manager_from(request)
         require_run(manager, run_id)
         return manager.control(run_id, body.action)
 
     @router.post("/runs/{run_id}/explanations", response_model=ExplanationList, status_code=202,
+                 dependencies=[Depends(require_roles("admin", "analyst", "reviewer"))],
                  tags=["SHAP và Gemini"], summary="Giải thích những dòng đã chọn", responses={429: {"model": ErrorResponse}})
     def explain(request: Request, run_id: RunId, body: ExplanationRequest):
         manager = manager_from(request)
@@ -411,13 +480,20 @@ def create_app(settings=None, runtime=None, gemini_client=None):
         require_run(manager, run_id)
         return read_review(manager, run_id, row_index, audience_level)
 
-    @router.put("/runs/{run_id}/human-reviews/{row_index}", tags=["Đánh giá thủ công"], summary="Lưu đánh giá của người dùng; không đổi nhãn model")
-    def put_human_review(request: Request, run_id: RunId, row_index: RowIndex, body: HumanReviewRequest,
-                         audience_level: AudienceLevel = "technical", username: str = Depends(authenticate)):
+    @router.put("/runs/{run_id}/human-reviews/{row_index}", tags=["Đánh giá thủ công"],
+                summary="Lưu đánh giá của người đánh giá độc lập; không đổi nhãn model")
+    def put_human_review(
+        request: Request, run_id: RunId, row_index: RowIndex, body: HumanReviewRequest,
+        audience_level: AudienceLevel = "technical",
+        principal: dict = Depends(require_roles("admin", "reviewer")),
+    ):
         manager = manager_from(request)
         with manager.control_lock:
             require_run(manager, run_id)
-            return save_review(manager, run_id, row_index, audience_level, body, username)
+            return save_review(
+                manager, run_id, row_index, audience_level, body,
+                principal["username"], principal["role"],
+            )
 
     @router.get("/runs/{run_id}/human-reviews/{row_index}/export", tags=["Đánh giá thủ công"], summary="Tải đánh giá đã lưu, kèm dấu vân tay và tình trạng bằng chứng")
     def export_human_review(request: Request, run_id: RunId, row_index: RowIndex, audience_level: AudienceLevel = "technical"):
@@ -468,10 +544,13 @@ def create_app(settings=None, runtime=None, gemini_client=None):
 
     @router.patch("/alerts/{alert_id}", response_model=AlertDetail, tags=["Cảnh báo"],
                   summary="Tiếp nhận, đóng hoặc mở lại cảnh báo; không thay đổi dự đoán")
-    def update_alert(request: Request, body: AlertUpdate, alert_id: int = Path(ge=1),
-                     actor: str = Depends(authenticate), audience_level: AudienceLevel = "technical"):
+    def update_alert(
+        request: Request, body: AlertUpdate, alert_id: int = Path(ge=1),
+        principal: dict = Depends(require_roles("admin", "analyst")),
+        audience_level: AudienceLevel = "technical",
+    ):
         manager = manager_from(request)
-        if not manager.store.update_alert(alert_id, body.status, body.note, actor):
+        if not manager.store.update_alert(alert_id, body.status, body.note, principal["username"]):
             raise HTTPException(404, "Không tìm thấy cảnh báo.")
         return alert_detail(manager, alert_id, audience_level)
 

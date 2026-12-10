@@ -18,7 +18,8 @@ class Observation:
     def clean(self, value):
         if isinstance(value, str):
             # Không để khóa lọt qua prompt/output, kể cả khi một thư viện trả lại chúng.
-            for secret in [self.settings.admin_password, self.settings.gemini_api_key,
+            for secret in [self.settings.admin_password, self.settings.analyst_password,
+                           self.settings.reviewer_password, self.settings.gemini_api_key,
                            self.settings.langfuse_secret_key, self.settings.langfuse_public_key]:
                 if secret:
                     value = value.replace(secret, "[REDACTED]")
