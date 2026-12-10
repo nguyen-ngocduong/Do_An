@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { deleteRun, listRuns } from "@/lib/api/runs";
+import { useSession } from "@/components/auth/session-gate";
 import { useAction } from "@/lib/use-action";
 import { useUi } from "@/store/ui-store";
 import type { RunInfo } from "@/types/run";
@@ -29,6 +30,8 @@ export function RunHistory() {
     );
     const poll = usePolling(`history:${offset}`, load);
     const action = useAction();
+    const session = useSession();
+    const canDelete = session.role === "admin";
     const ui = useUi();
     const [toDelete, setToDelete] = useState<RunInfo | null>(null);
     const [cleanupWarning, setCleanupWarning] = useState("");
@@ -139,37 +142,43 @@ export function RunHistory() {
                                                 >
                                                     Mở kết quả
                                                 </Link>
-                                                <button
-                                                    className="text-button danger-button"
-                                                    data-delete-run={run.id}
-                                                    aria-label={`Xóa ${run.filename}, tạo lúc ${time(run.created_at)}`}
-                                                    title={
-                                                        [
-                                                            "queued",
-                                                            "running",
-                                                            "paused",
-                                                        ].includes(run.status)
-                                                            ? "Chờ dự đoán hoàn tất hoặc dừng Replay trước khi xóa"
-                                                            : "Xóa lần chạy và kết quả đã lưu"
-                                                    }
-                                                    disabled={
-                                                        action.pending ||
-                                                        [
-                                                            "queued",
-                                                            "running",
-                                                            "paused",
-                                                        ].includes(run.status)
-                                                    }
-                                                    onClick={() =>
-                                                        setToDelete(run)
-                                                    }
-                                                >
-                                                    <Trash2
-                                                        className="icon"
-                                                        aria-hidden="true"
-                                                    />
-                                                    Xóa
-                                                </button>
+                                                {canDelete && (
+                                                    <button
+                                                        className="text-button danger-button"
+                                                        data-delete-run={run.id}
+                                                        aria-label={`Xóa ${run.filename}, tạo lúc ${time(run.created_at)}`}
+                                                        title={
+                                                            [
+                                                                "queued",
+                                                                "running",
+                                                                "paused",
+                                                            ].includes(
+                                                                run.status,
+                                                            )
+                                                                ? "Chờ dự đoán hoàn tất hoặc dừng Replay trước khi xóa"
+                                                                : "Xóa lần chạy và kết quả đã lưu"
+                                                        }
+                                                        disabled={
+                                                            action.pending ||
+                                                            [
+                                                                "queued",
+                                                                "running",
+                                                                "paused",
+                                                            ].includes(
+                                                                run.status,
+                                                            )
+                                                        }
+                                                        onClick={() =>
+                                                            setToDelete(run)
+                                                        }
+                                                    >
+                                                        <Trash2
+                                                            className="icon"
+                                                            aria-hidden="true"
+                                                        />
+                                                        Xóa
+                                                    </button>
+                                                )}
                                             </div>
                                         </td>
                                     </tr>

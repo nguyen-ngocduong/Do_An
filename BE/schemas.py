@@ -10,6 +10,14 @@ AudienceLevel = Literal["basic", "technical"]
 ExplanationStatus = Literal["queued", "shap_running", "gemini_running", "completed", "partial", "failed", "interrupted"]
 ExplanationFilter = Literal["not_requested", "queued", "shap_running", "gemini_running", "completed", "partial", "failed", "interrupted"]
 AlertStatus = Literal["new", "acknowledged", "closed"]
+UserRole = Literal["admin", "analyst", "reviewer"]
+UsernameValue = Annotated[
+    str,
+    Field(
+        pattern=r"^[A-Za-z0-9._-]{3,64}$",
+        description="Tên tài khoản gồm chữ không dấu, số và các ký tự . _ - (3–64 ký tự).",
+    ),
+]
 
 
 class LoginRequest(BaseModel):
@@ -21,7 +29,41 @@ class LoginRequest(BaseModel):
 
 class SessionInfo(BaseModel):
     username: str
+    role: UserRole = Field(default="admin", description="Vai trò của tài khoản đã xác thực: admin, analyst hoặc reviewer.")
     expires_at: float | None = Field(default=None, description="Unix timestamp; null khi dùng HTTP Basic.")
+
+
+class UserCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: UsernameValue
+    password: str = Field(min_length=8, max_length=128, repr=False, description="Mật khẩu tối thiểu 8 ký tự.")
+    role: UserRole = Field(default="analyst", description="admin: Quản trị viên; analyst: Người vận hành; reviewer: Người đánh giá.")
+
+
+class UserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: UserRole | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=128, repr=False)
+    disabled: bool | None = None
+
+
+class UserInfo(BaseModel):
+    username: str
+    role: UserRole
+    disabled: bool
+    is_bootstrap: bool
+    created_at: str
+    updated_at: str
+
+
+class UserList(BaseModel):
+    items: list[UserInfo]
+    total: int
+
+
+class UserDeleted(BaseModel):
+    username: str
+    message: str
 
 
 class ControlRequest(BaseModel):

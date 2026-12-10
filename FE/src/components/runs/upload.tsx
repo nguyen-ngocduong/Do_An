@@ -1,8 +1,10 @@
 "use client";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Check, FileText, Upload, X } from "lucide-react";
 import { createRun } from "@/lib/api/runs";
+import { useSession } from "@/components/auth/session-gate";
 import { useAction } from "@/lib/use-action";
 import { useUi } from "@/store/ui-store";
 import { CLASS_NAMES } from "@/types/model";
@@ -10,6 +12,7 @@ import { number } from "@/lib/format";
 import {
     ClassBadge,
     DownloadButton,
+    Empty,
     ErrorNotice,
     Loading,
     PageHeading,
@@ -17,6 +20,9 @@ import {
 
 export function UploadRun() {
     const ui = useUi();
+    const session = useSession();
+    const canCreateRun =
+        session.role === "admin" || session.role === "analyst";
     const router = useRouter();
     const action = useAction();
     const fileInput = useRef<HTMLInputElement>(null);
@@ -30,6 +36,24 @@ export function UploadRun() {
         setFile(null);
         if (fileInput.current) fileInput.current.value = "";
         document.getElementById("choose-csv")?.focus();
+    }
+    if (!canCreateRun) {
+        return (
+            <>
+                <PageHeading
+                    title="Tạo lần chạy"
+                    info="Tải CSV đặc trưng gốc. Server tái sử dụng model và tiền xử lý đã đóng băng."
+                />
+                <Empty
+                    title="Tài khoản không có quyền tạo lần chạy"
+                    description="Chỉ Quản trị viên và Người vận hành được tải CSV mới."
+                >
+                    <Link className="button primary" href="/runs">
+                        Xem lịch sử lần chạy
+                    </Link>
+                </Empty>
+            </>
+        );
     }
     return (
         <>

@@ -4,12 +4,17 @@ import json
 import sqlite3
 from contextlib import contextmanager
 
+from BE.auth import DUMMY_PASSWORD_HASH, hash_password, verify_password
 from BE.config import CLASS_NAMES
 from BE.utils import utc_now
 
 
 class AlertConflict(Exception):
     """Chuyển trạng thái cảnh báo không đúng thứ tự."""
+
+
+class UserConflict(Exception):
+    """Thao tác tài khoản xung đột hoặc vi phạm quy tắc an toàn quản trị."""
 
 
 class Store:
@@ -64,6 +69,15 @@ class Store:
                     audience_level TEXT NOT NULL, payload TEXT NOT NULL,
                     PRIMARY KEY(run_id,row_index,audience_level),
                     FOREIGN KEY(run_id,row_index) REFERENCES predictions(run_id,row_index)
+                );
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('admin','analyst','reviewer')),
+                    disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
+                    is_bootstrap INTEGER NOT NULL DEFAULT 0 CHECK(is_bootstrap IN (0,1)),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
             """)
             # DDL và sao chép dữ liệu cũ phải cùng transaction để có thể rollback.
@@ -457,3 +471,159 @@ class Store:
                 (alert_id, row["status"], status, next_note, actor, now),
             )
         return True
+
+    @staticmethod
+    def _public_user(row):
+        return {
+            "username": row["username"],
+            "role": row["role"],
+            "disabled": bool(row["disabled"]),
+            "is_bootstrap": bool(row["is_bootstrap"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def sync_bootstrap_users(self, settings):
+        now = utc_now()
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE users SET is_bootstrap=0, updated_at=? WHERE is_bootstrap=1 AND username!=?",
+                (now, settings.admin_username),
+            )
+            existing = connection.execute(
+                "SELECT * FROM users WHERE username=?", (settings.admin_username,),
+            ).fetchone()
+            if existing is None:
+                connection.execute(
+                    "INSERT INTO users(username,password_hash,role,disabled,is_bootstrap,created_at,updated_at) "
+                    "VALUES(?,?,'admin',0,1,?,?)",
+                    (settings.admin_username, hash_password(settings.admin_password), now, now),
+                )
+            else:
+                password_ok = verify_password(settings.admin_password, existing["password_hash"])
+                next_hash = existing["password_hash"] if password_ok else hash_password(settings.admin_password)
+                if (
+                    not password_ok
+                    or existing["username"] != settings.admin_username
+                    or existing["role"] != "admin"
+                    or existing["disabled"] != 0
+                    or existing["is_bootstrap"] != 1
+                ):
+                    connection.execute(
+                        "UPDATE users SET username=?, password_hash=?, role='admin', disabled=0, "
+                        "is_bootstrap=1, updated_at=? WHERE username=?",
+                        (settings.admin_username, next_hash, now, existing["username"]),
+                    )
+            for username, password, role in [
+                (settings.analyst_username, settings.analyst_password, "analyst"),
+                (settings.reviewer_username, settings.reviewer_password, "reviewer"),
+            ]:
+                if not username or not password:
+                    continue
+                if username.lower() == settings.admin_username.lower():
+                    continue
+                found = connection.execute(
+                    "SELECT username FROM users WHERE username=?", (username,),
+                ).fetchone()
+                if found is None:
+                    connection.execute(
+                        "INSERT INTO users(username,password_hash,role,disabled,is_bootstrap,created_at,updated_at) "
+                        "VALUES(?,?,?,0,0,?,?)",
+                        (username, hash_password(password), role, now, now),
+                    )
+
+    def get_user(self, username):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM users WHERE username=?", (username,),
+            ).fetchone()
+        if row is None or row["username"] != username:
+            return None
+        return self._public_user(row)
+
+    def authenticate_user(self, username, password):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM users WHERE username=?", (username,),
+            ).fetchone()
+        if row is None:
+            verify_password(password, DUMMY_PASSWORD_HASH)
+            return None
+        password_ok = verify_password(password, row["password_hash"])
+        if not password_ok or row["username"] != username or row["disabled"]:
+            return None
+        return self._public_user(row)
+
+    def list_users(self):
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM users ORDER BY is_bootstrap DESC, created_at ASC, username ASC"
+            ).fetchall()
+        items = [self._public_user(row) for row in rows]
+        return {"items": items, "total": len(items)}
+
+    def create_user(self, username, password, role):
+        now = utc_now()
+        encoded = hash_password(password)
+        try:
+            with self.connect() as connection:
+                connection.execute(
+                    "INSERT INTO users(username,password_hash,role,disabled,is_bootstrap,created_at,updated_at) "
+                    "VALUES(?,?,?,0,0,?,?)",
+                    (username, encoded, role, now, now),
+                )
+        except sqlite3.IntegrityError:
+            raise UserConflict("Tên tài khoản đã tồn tại.") from None
+        return self.get_user(username)
+
+    def update_user(self, username, actor_username, role=None, password=None, disabled=None):
+        if role is None and password is None and disabled is None:
+            raise ValueError("Cần chọn ít nhất một thông tin cần cập nhật.")
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM users WHERE username=?", (username,),
+            ).fetchone()
+            if row is None or row["username"] != username:
+                return None, False
+            if row["is_bootstrap"]:
+                if (role is not None and role != "admin") or disabled is True:
+                    raise UserConflict("Không thể khóa hoặc hạ quyền tài khoản quản trị gốc cấu hình từ môi trường.")
+                if password is not None:
+                    raise UserConflict("Mật khẩu tài khoản quản trị gốc được quản lý qua biến ADMIN_PASSWORD trong BE/.env.")
+            if row["username"].lower() == actor_username.lower():
+                if (role is not None and role != "admin") or disabled is True:
+                    raise UserConflict("Không thể tự khóa hoặc hạ quyền tài khoản đang đăng nhập.")
+            next_role = row["role"] if role is None else role
+            next_disabled = bool(row["disabled"]) if disabled is None else bool(disabled)
+            next_hash = row["password_hash"] if password is None else hash_password(password)
+            should_revoke = (
+                next_role != row["role"]
+                or next_disabled
+                or password is not None
+            )
+            now = utc_now()
+            connection.execute(
+                "UPDATE users SET role=?, password_hash=?, disabled=?, updated_at=? WHERE username=?",
+                (next_role, next_hash, int(next_disabled), now, row["username"]),
+            )
+            updated = connection.execute(
+                "SELECT * FROM users WHERE username=?", (row["username"],),
+            ).fetchone()
+        return self._public_user(updated), should_revoke
+
+    def delete_user(self, username, actor_username):
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM users WHERE username=?", (username,),
+            ).fetchone()
+            if row is None or row["username"] != username:
+                return None
+            if row["is_bootstrap"]:
+                raise UserConflict("Không thể xóa tài khoản quản trị gốc cấu hình từ môi trường.")
+            if row["username"].lower() == actor_username.lower():
+                raise UserConflict("Không thể tự xóa tài khoản đang đăng nhập.")
+            connection.execute("DELETE FROM users WHERE username=?", (row["username"],))
+        return row["username"]

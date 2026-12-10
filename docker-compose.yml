@@ -27,8 +27,13 @@ services:
     environment:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      ANALYST_USERNAME: ${ANALYST_USERNAME:-}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:-}
+      REVIEWER_USERNAME: ${REVIEWER_USERNAME:-}
+      REVIEWER_PASSWORD: ${REVIEWER_PASSWORD:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      TRUSTED_FRONTEND_ORIGINS: ${TRUSTED_FRONTEND_ORIGINS:-}
       RUNTIME_DIR: /app/BE/runtime
     # Volume lưu CSV, database, SHAP/Gemini, cảnh báo và Human review.
     # docker compose down giữ dữ liệu; down -v sẽ xóa volume của project.

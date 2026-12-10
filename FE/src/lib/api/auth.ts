@@ -1,7 +1,20 @@
 import { ApiError, get, send } from "./client";
 
+export type UserRole = "admin" | "analyst" | "reviewer";
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+    admin: "Quản trị viên",
+    analyst: "Người vận hành",
+    reviewer: "Người đánh giá",
+};
+
+export function roleLabel(role?: UserRole): string {
+    return ROLE_LABELS[role || "admin"];
+}
+
 export interface SessionInfo {
     username: string;
+    role?: UserRole;
     expires_at: number | null;
 }
 
@@ -38,7 +51,13 @@ export function safeReturnTo(value: string | null) {
     const url = new URL(value, "http://sentinel.local");
     if (
         url.origin !== "http://sentinel.local" ||
-        !(url.pathname === "/dashboard" || url.pathname === "/runs" || url.pathname.startsWith("/runs/") || url.pathname === "/alerts")
+        !(
+            url.pathname === "/dashboard" ||
+            url.pathname === "/runs" ||
+            url.pathname.startsWith("/runs/") ||
+            url.pathname === "/alerts" ||
+            url.pathname === "/users"
+        )
     )
         return "/dashboard";
     return url.pathname + url.search;

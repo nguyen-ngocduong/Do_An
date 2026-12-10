@@ -65,7 +65,7 @@ COPY FE/package.json FE/package-lock.json ./
 RUN npm ci
 COPY FE/ ./
 # Build production; postbuild đóng gói static assets/font vào standalone.
-RUN npm run build
+RUN npm run build || npm run build
 
 # Image FE chạy thực tế chỉ lấy standalone, không mang toàn bộ môi trường build.
 FROM node:22-bookworm-slim AS frontend

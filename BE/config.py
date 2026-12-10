@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from BE.auth import parse_trusted_origins
+
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 CLASS_NAMES = ["Normal", "BruteForce", "DDoS", "DoS", "Mirai", "Recon", "Spoofing", "Web-Based"]
@@ -24,6 +26,10 @@ class Settings:
     runtime_dir: Path = REPO_DIR / "BE/runtime"
     admin_username: str = "admin"
     admin_password: str = field(default="", repr=False)
+    analyst_username: str = ""
+    analyst_password: str = field(default="", repr=False)
+    reviewer_username: str = ""
+    reviewer_password: str = field(default="", repr=False)
     gemini_api_key: str = field(default="", repr=False)
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_pause_seconds: float = 4.0
@@ -31,6 +37,7 @@ class Settings:
     port: int = 8000
     ssl_certfile: str = ""
     ssl_keyfile: str = ""
+    trusted_frontend_origins: tuple[str, ...] = ()
     threads: int = 2
     max_input_rows: int = 1000
     max_upload_bytes: int = 10 * 1024 * 1024
@@ -52,8 +59,12 @@ def load_settings():
         value = os.getenv(name.upper())
         if value:
             setattr(settings, name, Path(value).expanduser().resolve())
-    settings.admin_username = os.getenv("ADMIN_USERNAME", "admin")
+    settings.admin_username = os.getenv("ADMIN_USERNAME", "admin").strip()
     settings.admin_password = os.getenv("ADMIN_PASSWORD", "")
+    settings.analyst_username = os.getenv("ANALYST_USERNAME", "").strip()
+    settings.analyst_password = os.getenv("ANALYST_PASSWORD", "")
+    settings.reviewer_username = os.getenv("REVIEWER_USERNAME", "").strip()
+    settings.reviewer_password = os.getenv("REVIEWER_PASSWORD", "")
     settings.gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     settings.gemini_model = os.getenv("GEMINI_MODEL", settings.gemini_model)
     settings.gemini_pause_seconds = float(os.getenv("GEMINI_PAUSE_SECONDS", "4"))
@@ -61,6 +72,7 @@ def load_settings():
     settings.port = int(os.getenv("PORT", "8000"))
     settings.ssl_certfile = os.getenv("SSL_CERTFILE", "")
     settings.ssl_keyfile = os.getenv("SSL_KEYFILE", "")
+    settings.trusted_frontend_origins = parse_trusted_origins(os.getenv("TRUSTED_FRONTEND_ORIGINS", ""))
     settings.langfuse_enabled = os.getenv("LANGFUSE_ENABLED", "false").lower() == "true"
     settings.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
     settings.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()

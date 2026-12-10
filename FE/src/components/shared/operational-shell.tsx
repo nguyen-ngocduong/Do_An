@@ -9,16 +9,18 @@ import {
     CodeXml,
     Plus,
     ShieldCheck,
+    Users,
     LogOut,
     Menu,
     X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useUi } from "@/store/ui-store";
+import { useSession } from "@/components/auth/session-gate";
 import { validRunId } from "@/lib/navigation";
 import { errorText } from "@/lib/api/client";
 import { Loading } from "./controls";
-import { logout } from "@/lib/api/auth";
+import { logout, roleLabel } from "@/lib/api/auth";
 import { useAction } from "@/lib/use-action";
 import { APP_FULL_NAME, APP_NAME } from "@/lib/brand";
 import { SiteFooter } from "./site-footer";
@@ -28,6 +30,10 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
     const [expandedPath, setExpandedPath] = useState<string | null>(null);
     const menuOpen = expandedPath === pathname;
     const ui = useUi();
+    const session = useSession();
+    const canCreateRun =
+        session.role === "admin" || session.role === "analyst";
+    const isAdmin = session.role === "admin";
     const signOut = useAction();
     const id = pathname.split("/")[2] || "";
     const { rememberRun } = ui;
@@ -43,17 +49,19 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
             ? "Tổng quan"
             : pathname === "/runs/new"
               ? "Tạo lần chạy"
-              : pathname.startsWith("/alerts")
-                ? "Cảnh báo"
-                : pathname.includes("/rows/")
-                  ? "Giải thích một mẫu"
-                  : pathname.endsWith("/predictions")
-                    ? "Bảng dự đoán"
-                    : pathname.endsWith("/monitor")
-                      ? "Theo dõi lần chạy"
-                      : pathname.endsWith("/export")
-                        ? "Xuất kết quả"
-                        : "Lịch sử lần chạy";
+              : pathname.startsWith("/users")
+                ? "Tài khoản & phân quyền"
+                : pathname.startsWith("/alerts")
+                  ? "Cảnh báo"
+                  : pathname.includes("/rows/")
+                    ? "Giải thích một mẫu"
+                    : pathname.endsWith("/predictions")
+                      ? "Bảng dự đoán"
+                      : pathname.endsWith("/monitor")
+                        ? "Theo dõi lần chạy"
+                        : pathname.endsWith("/export")
+                          ? "Xuất kết quả"
+                          : "Lịch sử lần chạy";
     const current = isRun ? id : ui.lastRun;
     const nav = [
         {
@@ -75,7 +83,9 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
             shortTitle: "Hiện tại",
             href: validRunId(current)
                 ? `/runs/${current}/predictions`
-                : "/runs/new",
+                : canCreateRun
+                  ? "/runs/new"
+                  : "/runs",
             active: isRun,
             icon: ChartNoAxesColumn,
         },
@@ -86,6 +96,17 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
             active: pathname.startsWith("/alerts"),
             icon: Bell,
         },
+        ...(isAdmin
+            ? [
+                  {
+                      title: "Tài khoản & phân quyền",
+                      shortTitle: "Tài khoản",
+                      href: "/users",
+                      active: pathname.startsWith("/users"),
+                      icon: Users,
+                  },
+              ]
+            : []),
     ];
     const connectionError = !ui.online
         ? "Trình duyệt đang ngoại tuyến."
@@ -184,22 +205,24 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
                         ))}
                     </nav>
                     <div className="sidebar-bottom">
-                        <a
-                            href="/docs"
-                            target="_blank"
-                            rel="noopener"
-                            aria-label="Mở Swagger API trong tab mới"
-                            title="Swagger API"
-                        >
-                            <CodeXml className="icon" aria-hidden="true" />
-                            <span className="nav-label">Swagger API ↗</span>
-                            <span
-                                className="nav-short-label"
-                                aria-hidden="true"
+                        {isAdmin && (
+                            <a
+                                href="/docs"
+                                target="_blank"
+                                rel="noopener"
+                                aria-label="Mở Swagger API trong tab mới"
+                                title="Swagger API"
                             >
-                                API
-                            </span>
-                        </a>
+                                <CodeXml className="icon" aria-hidden="true" />
+                                <span className="nav-label">Swagger API ↗</span>
+                                <span
+                                    className="nav-short-label"
+                                    aria-hidden="true"
+                                >
+                                    API
+                                </span>
+                            </a>
+                        )}
                         <p className="small">Đồ án tốt nghiệp</p>
                     </div>
                 </aside>
@@ -217,6 +240,24 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
                             DATN / CICIoT2023 / <span>{title}</span>
                         </div>
                         <div className="top-actions">
+                            <span
+                                className="session-identity"
+                                data-role={session.role}
+                                aria-label={`Đang đăng nhập: ${session.username} (${roleLabel(session.role)})`}
+                            >
+                                <strong>{session.username}</strong>
+                                <span
+                                    className={`badge ${
+                                        session.role === "admin"
+                                            ? "accent"
+                                            : session.role === "analyst"
+                                              ? "success"
+                                              : "warning"
+                                    }`}
+                                >
+                                    {roleLabel(session.role)}
+                                </span>
+                            </span>
                             <label className="theme-control">
                                 <input
                                     id="theme-toggle"
@@ -277,7 +318,7 @@ export function OperationalShell({ children }: { children: React.ReactNode }) {
             <div id="toast" className="toast" role="status" hidden={!ui.toast}>
                 {ui.toast}
             </div>
-            {pathname !== "/runs/new" && (
+            {canCreateRun && pathname !== "/runs/new" && (
                 <Link
                     href="/runs/new"
                     className="floating-action-btn"

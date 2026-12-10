@@ -1,6 +1,6 @@
-# NIDR + Kafka local + Langfuse Cloud + Netdata local
+# NIDR + Kafka local + Langfuse Cloud
 
-Airflow để giai đoạn sau. Không có Grafana/Prometheus hoặc server Langfuse local. Model vẫn nạp đúng một lần trong BE, giữ SQLite và volume kết quả hiện tại.
+Không sử dụng Airflow, Netdata, Grafana/Prometheus hoặc server Langfuse local. Model vẫn nạp đúng một lần trong BE, giữ SQLite và volume kết quả hiện tại.
 
 ## Cấu hình riêng trên máy
 
@@ -13,7 +13,7 @@ Hai `--env-file` phải được giữ trong các lệnh dưới; file sau bổ 
 ```bash
 docker compose --env-file BE/.env --env-file .env.observability \
   -f docker-compose.yml -f docker-compose.observability.yml \
-  --profile kafka --profile monitoring --profile ingest config --quiet
+  --profile kafka --profile ingest config --quiet
 
 docker compose --env-file BE/.env --env-file .env.observability \
   -f docker-compose.yml -f docker-compose.observability.yml build backend csv-consumer
@@ -24,10 +24,10 @@ Hoàn tất/chủ động dừng các tác vụ đang chạy và backup runtime 
 ```bash
 docker compose --env-file BE/.env --env-file .env.observability \
   -f docker-compose.yml -f docker-compose.observability.yml \
-  --profile kafka --profile monitoring up -d --wait
+  --profile kafka up -d --wait
 ```
 
-Lệnh này bật BE có tracing, Kafka, consumer và Netdata. Producer thuộc profile `ingest`, không tự chạy khi bật stack. Mở NIDR tại `http://localhost:8080` và Netdata tại `http://localhost:19999`. Lần đầu Netdata hiện màn hình chào, chọn **Skip and use the dashboard anonymously** để xem local mà không đăng nhập Netdata Cloud.
+Lệnh này bật BE có tracing, Kafka và consumer. Producer thuộc profile `ingest`, không tự chạy khi bật stack. Mở NIDR tại `http://localhost:8080`.
 
 ## Phát CSV qua Kafka
 
@@ -69,14 +69,6 @@ SDK export bất đồng bộ với queue tối đa mặc định 128 span, batc
 
 Đổi key trực tiếp trong `.env.observability`, không gửi lên Git/chat. Tạo lại riêng backend để nạp biến mới. Langfuse Cloud lưu dữ liệu được gửi ra ngoài máy; không coi đó là bản sao lưu thay cho SQLite/runtime.
 
-## Netdata local trên Linux
-
-Agent dùng host network/PID và các mount host read-only để đọc đúng máy Ubuntu; UI bind `127.0.0.1:19999`. Nếu đổi cổng, sửa `[web] bind to` trong `netdata.conf`. Không mở giao diện này ra Internet. Không kết nối Netdata Cloud, tắt anonymous telemetry/ML và các plugin nặng; chu kỳ 5 giây, một storage tier, retention 128 MiB hoặc một ngày. Giới hạn này áp dụng metric data, không phải tổng kích thước mọi file/log.
-
-Kafka giới hạn 1.280 MiB, heap tối đa 512 MiB; consumer/producer mỗi tiến trình tối đa 192 MiB; Netdata tối đa 512 MiB. Đây là trần container, không phải mức tiêu thụ được cam kết. Theo dõi swap/CPU trong lúc chạy SHAP trước khi tăng tải.
-
-Docker socket được mount cho Netdata để phân giải tên/đọc trạng thái container; mount `:ro` không làm Docker API thành read-only. Chỉ agent tin cậy trên máy local sử dụng socket. Không bật `privileged`, SYS_ADMIN hoặc tắt AppArmor cho bộ metrics cơ bản. Một số tính năng mạng/process nâng cao sẽ không có. Trên Windows Docker Desktop, số liệu host phản ánh VM Linux, không phải toàn bộ Windows; cấu hình này được kiểm chứng trên Ubuntu.
-
 ## Kiểm tra
 
 ```bash
@@ -86,6 +78,6 @@ Docker socket được mount cho Netdata để phân giải tên/đọc trạng 
 
 Smoke test dùng broker local nhưng topic, BE, credentials và runtime tạm; model thật đối chiếu 50 dòng golden, kiểm phát trùng và restart consumer. Không gọi Gemini thật hoặc sửa runtime NIDR đang vận hành.
 
-Nguồn: [Kafka Docker](https://kafka.apache.org/44/getting-started/docker/), [Langfuse best practices](https://langfuse.com/docs/observability/best-practices), [Netdata Docker](https://learn.netdata.cloud/docs/netdata-agent/installation/docker).
+Nguồn: [Kafka Docker](https://kafka.apache.org/44/getting-started/docker/), [Langfuse best practices](https://langfuse.com/docs/observability/best-practices).
 
 Bằng chứng triển khai và giới hạn thực tế: [VERIFICATION.md](VERIFICATION.md).
